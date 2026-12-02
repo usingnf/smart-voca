@@ -313,49 +313,43 @@
 
   // ----- 시험 설정과 시작 -----
 
-  SV_.pages.test = function () {
-    const meta = SV_.state.meta;
-    const settings = SV_.state.settings;
-    const countSelect = SV_.el("select", { id: "exam-count" }, optionRange(meta.exam_count));
-    countSelect.value = String(settings.exam_count);
-    const directionSelect = SV_.el("select", { id: "exam-direction" },
-      meta.directions.map((item) => SV_.el("option", { value: item, text: item })));
-    directionSelect.value = settings.exam_direction;
-    const kindChecks = meta.kinds.map((kind) => checkBox("kind", kind, settings.exam_kinds.includes(kind)));
-    const posChecks = meta.pos_order.map((key) => checkBox("pos", key, settings.exam_pos_keys.includes(key), SV_.posLabel(key)));
-    const favoriteCheck = checkBox("fav", "favorites", settings.exam_favorites_only, "즐겨찾기 단어만 출제");
+  // 시험 조건은 계정의 시험 기본값으로 불러오고, 시험을 시작하면 같은 계정에 저장한다 (VOCA-FR-062).
+  SV_.pages.test = async function () {
+    SV_.render(SV_.el("p", { class: "muted", text: "시험 설정을 불러오는 중입니다…" }));
+    let exam;
+    try {
+      exam = await SV_.api(`/api/me/prefs?${SV_.query()}`);
+    } catch (apiError) {
+      SV_.fail(apiError);
+      return;
+    }
+    const form = SV_.buildExamForm(exam, SV_.state.meta);
     const error = SV_.el("p", { class: "error" });
 
-    function selectedValues(name) {
-      return Array.from(document.querySelectorAll(`input[name="${name}"]:checked`)).map((node) => node.value);
-    }
-
     async function start() {
-      const kinds = selectedValues("kind");
-      const posKeys = selectedValues("pos");
-      const direction = directionSelect.value;
-      const count = Number(countSelect.value);
-      const favoritesOnly = favoriteCheck.querySelector("input").checked;
-      error.textContent = "";
-      if (!kinds.length) {
-        error.textContent = "문제 유형을 하나 이상 고르세요.";
+      error.textContent = form.validate();
+      if (error.textContent) {
         return;
       }
-      if (!posKeys.length) {
-        error.textContent = "출제할 품사를 하나 이상 고르세요.";
-        return;
-      }
+      const setup = form.values();
       try {
         const quiz = await SV_.api("/api/test/quiz", {
           method: "POST",
-          body: { username: SV_.state.username, count, kinds, pos_keys: posKeys, direction, favorites_only: favoritesOnly },
+          body: {
+            username: SV_.state.username,
+            count: setup.exam_count,
+            kinds: setup.exam_kinds,
+            pos_keys: setup.exam_pos_keys,
+            direction: setup.exam_direction,
+            favorites_only: setup.exam_favorites_only,
+          },
         });
-        await rememberSetup({ count, kinds, posKeys, direction, favoritesOnly });
+        await rememberSetup(setup);
         SV_.runQuiz(quiz, {
           title: "시험",
           abortable: true,
           onDone: () => SV_.pages.test(),
-          onRetest: () => startWrongRetest(kinds, direction),
+          onRetest: () => startWrongRetest(setup.exam_kinds, setup.exam_direction),
         });
       } catch (apiError) {
         error.textContent = apiError.message;
@@ -382,53 +376,31 @@
     SV_.render([
       SV_.el("h2", { text: "시험" }),
       SV_.card([
-        SV_.el("div", { class: "form-row" }, [SV_.el("label", { text: "문항 수" }), countSelect]),
-        SV_.el("div", { class: "form-row" }, [SV_.el("label", { text: "시험 방향" }), directionSelect]),
-        SV_.el("div", { class: "form-row" }, [SV_.el("label", { text: "문제 유형" }), SV_.el("div", { class: "checks" }, kindChecks)]),
-        SV_.el("div", { class: "form-row" }, [SV_.el("label", { text: "품사" }), SV_.el("div", { class: "checks" }, posChecks)]),
-        SV_.el("div", { class: "form-row" }, [SV_.el("label", { text: "조건" }), SV_.el("div", { class: "checks" }, [favoriteCheck])]),
+        ...form.nodes,
+        SV_.el("p", { class: "muted", text: "여기서 고른 조건은 이 계정의 시험 기본값으로 저장됩니다. 내 계정 화면에서도 바꿀 수 있습니다." }),
         error,
         SV_.el("div", { class: "row end" }, [
-          SV_.button("오답만 다시 풀기", () => startWrongRetest(selectedValues("kind"), directionSelect.value), "ghost"),
+          SV_.button("오답만 다시 풀기", () => {
+            const current = form.values();
+            return startWrongRetest(current.exam_kinds, current.exam_direction);
+          }, "ghost"),
           SV_.button("시험 시작", start, "primary"),
         ]),
       ]),
     ]);
   };
 
-  // 선택한 시험 조건을 설정에 남겨 다음에도 그대로 쓰게 한다 (데스크톱 앱과 같은 동작).
+  // 시험을 시작할 때 고른 조건을 이 계정의 시험 기본값으로 남긴다. 실패해도 시험은 계속 진행한다.
   async function rememberSetup(setup) {
     try {
-      const saved = await SV_.api("/api/settings", {
+      await SV_.api("/api/me/exam-prefs", {
         method: "PUT",
-        body: {
-          exam_count: setup.count,
-          exam_kinds: setup.kinds,
-          exam_pos_keys: setup.posKeys,
-          exam_direction: setup.direction,
-          exam_favorites_only: setup.favoritesOnly,
-        },
+        body: { username: SV_.state.username, ...setup },
       });
-      return saved;
     } catch (error) {
       return null;
     }
-  }
-
-  function optionRange(range) {
-    const options = [];
-    for (let value = range.min; value <= range.max; value += range.step) {
-      options.push(SV_.el("option", { value: String(value), text: `${value}문항` }));
-    }
-    return options;
-  }
-
-  function checkBox(name, value, checked, label) {
-    const input = SV_.el("input", { type: "checkbox", name, value, checked: checked || null });
-    if (name === "fav") {
-      input.removeAttribute("name");
-    }
-    return SV_.el("label", { class: "check" }, [input, " ", label || value]);
+    return setup;
   }
 
   // ----- 과제 -----

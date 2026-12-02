@@ -346,6 +346,45 @@ class WebApiCaseTests(unittest.TestCase):
         client, _ = self.fresh_client()
         self.assertEqual(client.put("/api/online-key", json={"api_key": "K" * 201}).status_code, 400)
 
+    def test_exam_defaults_are_saved_per_account(self):
+        first, first_name = self.fresh_client()
+        second, second_name = self.fresh_client()
+        # 아직 저장하지 않은 계정은 옵션의 전역 기본값을 받는다
+        default = second.get("/api/me/prefs", params={"username": second_name}).json()
+        self.assertIn("exam_count", default)
+        count = 45 if default["exam_count"] != 45 else 40
+        body = {
+            "username": first_name, "exam_count": count, "exam_direction": "영어→한글",
+            "exam_kinds": ["OX형"], "exam_pos_keys": ["noun"], "exam_favorites_only": True,
+        }
+        saved = first.put("/api/me/exam-prefs", json=body)
+        self.assertEqual(saved.status_code, 200)
+        self.assertEqual(saved.json()["exam_count"], count)
+        mine = first.get("/api/me/prefs", params={"username": first_name}).json()
+        self.assertEqual(mine["exam_count"], count)
+        self.assertEqual(mine["exam_kinds"], ["OX형"])
+        self.assertTrue(mine["exam_favorites_only"])
+        # 다른 계정의 시험 기본값은 바뀌지 않는다
+        theirs = second.get("/api/me/prefs", params={"username": second_name}).json()
+        self.assertEqual(theirs["exam_count"], default["exam_count"])
+        self.assertEqual(theirs["exam_favorites_only"], default["exam_favorites_only"])
+        # 로그인한 계정이 아닌 다른 계정 이름으로는 저장할 수 없다
+        self.assertEqual(first.put("/api/me/exam-prefs", json={**body, "username": second_name}).status_code, 403)
+
+    def test_exam_defaults_reject_invalid_values(self):
+        client, name = self.fresh_client()
+        valid = {
+            "username": name, "exam_count": 10, "exam_direction": "영어→한글",
+            "exam_kinds": ["단답형"], "exam_pos_keys": ["noun"], "exam_favorites_only": False,
+        }
+        self.assertEqual(client.put("/api/me/exam-prefs", json=valid).status_code, 200)
+        for change in [
+            {"exam_count": 7}, {"exam_count": 60}, {"exam_kinds": []}, {"exam_kinds": ["없는형식"]},
+            {"exam_direction": "잘못됨"}, {"exam_pos_keys": []}, {"exam_pos_keys": ["xxx"]},
+        ]:
+            response = client.put("/api/me/exam-prefs", json={**valid, **change})
+            self.assertEqual(response.status_code, 400, change)
+
     def test_reset_keeps_custom_words(self):
         self.client.post("/api/words", json={
             "username": self.user, "word": "lantern", "pos": "noun", "meanings": ["등불"],

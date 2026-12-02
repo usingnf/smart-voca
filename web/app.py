@@ -152,16 +152,21 @@ class OnlineKeyUpdate(BaseModel):
     api_key: str = ""
 
 
+class ExamPrefsUpdate(BaseModel):
+    username: str
+    exam_count: int
+    exam_direction: str
+    exam_kinds: List[str]
+    exam_pos_keys: List[str]
+    exam_favorites_only: bool
+
+
 class SettingsUpdate(BaseModel):
+    # 시험 기본값은 계정별로 저장한다 (PUT /api/me/exam-prefs). 옵션 화면에서는 바꾸지 않는다.
     theme: Optional[str] = None
     font_size: Optional[int] = None
-    exam_count: Optional[int] = None
-    exam_direction: Optional[str] = None
     memorize_direction: Optional[str] = None
     online_lookup_enabled: Optional[bool] = None
-    exam_kinds: Optional[List[str]] = None
-    exam_pos_keys: Optional[List[str]] = None
-    exam_favorites_only: Optional[bool] = None
 
 
 # ----- 공통 도움 함수 -----
@@ -228,6 +233,25 @@ def check_quiz_options(kinds, direction, pos_keys=None):
         raise HTTPException(400, "시험 방향이 올바르지 않습니다.")
     if pos_keys is not None and (not pos_keys or any(key not in POS_DEFAULT_ORDER for key in pos_keys)):
         raise HTTPException(400, "출제할 품사를 하나 이상 고르세요.")
+
+
+def exam_fallback(settings):
+    """계정에 시험 기본값을 저장하지 않았을 때 쓰는 값. 옵션의 전역 값을 따른다."""
+    return {
+        "exam_count": settings.exam_count,
+        "exam_direction": settings.exam_direction,
+        "exam_kinds": list(settings.exam_kinds),
+        "exam_pos_keys": list(settings.exam_pos_keys),
+        "exam_favorites_only": settings.exam_favorites_only,
+    }
+
+
+def check_exam_prefs(body):
+    if not (EXAM_QUESTION_MIN <= body.exam_count <= EXAM_QUESTION_MAX) or body.exam_count % EXAM_QUESTION_STEP:
+        raise HTTPException(
+            400, f"문항 수는 {EXAM_QUESTION_MIN}~{EXAM_QUESTION_MAX} 사이에서 {EXAM_QUESTION_STEP}문항 단위로 고르세요.",
+        )
+    check_quiz_options(body.exam_kinds, body.exam_direction, body.exam_pos_keys)
 
 
 def quiz_response(quiz_id, title, questions):
@@ -717,8 +741,22 @@ def create_app():
     @app.get("/api/me/prefs")
     def get_prefs(username: str):
         session = open_session(vocabulary, username)
+        exam = session.exam_prefs(exam_fallback(load_settings()))
         return {**session.prefs(), "daily_choices": PREF_DAILY_SIZE_CHOICES,
-                "review_choices": PREF_REVIEW_MAX_CHOICES}
+                "review_choices": PREF_REVIEW_MAX_CHOICES, **exam}
+
+    @app.put("/api/me/exam-prefs")
+    def set_exam_prefs(body: ExamPrefsUpdate):
+        session = open_session(vocabulary, body.username)
+        check_exam_prefs(body)
+        session.set_exam_prefs({
+            "exam_count": body.exam_count,
+            "exam_direction": body.exam_direction,
+            "exam_kinds": list(dict.fromkeys(body.exam_kinds)),
+            "exam_pos_keys": list(dict.fromkeys(body.exam_pos_keys)),
+            "exam_favorites_only": body.exam_favorites_only,
+        })
+        return session.exam_prefs(exam_fallback(load_settings()))
 
     @app.put("/api/me/prefs")
     def set_prefs(body: PrefsUpdate):

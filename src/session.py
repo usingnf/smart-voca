@@ -138,6 +138,17 @@ class UserSession:
         self.state["prefs"] = {"daily_size": daily_size, "review_max_percent": review_max_percent}
         self.save()
 
+    def exam_prefs(self, fallback):
+        """계정의 시험 기본값. 저장한 적이 없으면 fallback(옵션의 전역 값)을 쓴다 (VOCA-FR-062)."""
+        stored = self.state.get("exam_prefs")
+        if not stored:
+            return dict(fallback)
+        return {**fallback, **stored}
+
+    def set_exam_prefs(self, exam_prefs):
+        self.state["exam_prefs"] = dict(exam_prefs)
+        self.save()
+
     def today_assignment(self):
         """오늘 과제를 가져온다. 없으면 만든다. 계정의 학습 설정을 따른다."""
         prefs = self.prefs()
