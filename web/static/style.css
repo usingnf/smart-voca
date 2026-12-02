@@ -84,6 +84,7 @@ p { margin: 6px 0; }
 .layout.signed-out .menu { display: none; }
 .auth-panel { max-width: 480px; width: 100%; }
 .auth-panel .card + .card { margin-top: 16px; }
+.auth-panel .form-row > input { flex: 1 1 220px; width: 100%; min-width: 0; }
 .footer {
   padding: 10px 20px; color: var(--muted); font-size: 0.85em; border-top: 1px solid var(--line);
 }
