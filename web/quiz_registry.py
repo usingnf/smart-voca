@@ -13,6 +13,7 @@ MAX_OPEN_QUIZZES = 50
 MODE_TEST = "test"
 MODE_WRONG = "wrong"
 MODE_ASSIGNMENT = "assignment"
+MODE_CROSSWORD = "crossword"
 
 
 @dataclass

@@ -257,9 +257,15 @@ class SettingsTests(unittest.TestCase):
     def test_out_of_range_values_are_corrected(self):
         settings = AppSettings(theme="이상함", font_size=40, exam_count=23, exam_direction="?").sanitized()
         self.assertEqual(settings.theme, "밝게")
-        self.assertEqual(settings.font_size, 16)
+        self.assertEqual(settings.font_size, 25)
         self.assertEqual(settings.exam_count, 20)
         self.assertEqual(settings.exam_direction, DIRECTION_EN_TO_KO)
+
+    def test_font_size_range_is_9_to_25_with_15_default(self):
+        self.assertEqual(AppSettings().font_size, 15)
+        self.assertEqual(AppSettings(font_size=8).sanitized().font_size, 9)
+        self.assertEqual(AppSettings(font_size=25).sanitized().font_size, 25)
+        self.assertEqual(AppSettings(font_size=26).sanitized().font_size, 25)
 
 
 if __name__ == "__main__":

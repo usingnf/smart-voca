@@ -97,35 +97,48 @@
   // ----- 검색 -----
 
   SV_.pages.search = function () {
-    const queryInput = SV_.el("input", { type: "text", id: "search-q", placeholder: "영어 단어 또는 한글 뜻" });
-    const modeSelect = SV_.el("select", { id: "search-mode" }, [
-      SV_.el("option", { value: "english", text: "영어 단어로 찾기" }),
-      SV_.el("option", { value: "meaning", text: "한글 뜻으로 찾기" }),
-    ]);
+    const englishInput = SV_.el("input", { type: "text", id: "search-en", placeholder: "영어 단어 (예: happy)" });
+    const meaningInput = SV_.el("input", { type: "text", id: "search-ko", placeholder: "한글 뜻 (예: 행복)" });
     const resultBox = SV_.el("div", { class: "search-results" });
     const onlineBox = SV_.el("div", { class: "online-box" });
 
-    async function search() {
-      const query = queryInput.value.trim();
-      if (!query) {
-        resultBox.replaceChildren(SV_.el("p", { class: "muted", text: "검색어를 입력하세요." }));
-        onlineBox.replaceChildren();
-        return;
-      }
+    function showMessage(text) {
+      resultBox.replaceChildren(SV_.el("p", { class: "muted", text }));
+      onlineBox.replaceChildren();
+    }
+
+    // 영어 칸과 한글 칸은 따로 검색한다. 칸마다 검색 단추와 Enter가 있다.
+    async function runSearch(mode, query, label) {
       try {
-        const found = await SV_.api(`/api/words/search?${SV_.query({ q: query, mode: modeSelect.value })}`);
-        if (!found.length) {
-          resultBox.replaceChildren(SV_.el("p", { class: "muted", text: "찾는 단어가 없습니다." }));
-        } else {
-          resultBox.replaceChildren(...found.map(renderEntry));
-        }
+        const found = await SV_.api(`/api/words/search?${SV_.query({ q: query, mode })}`);
+        const heading = SV_.el("h3", { text: `${label} "${query}" 검색 결과` });
+        const body = found.length ? found.map(renderEntry) : [SV_.el("p", { class: "muted", text: "찾는 단어가 없습니다." })];
+        resultBox.replaceChildren(heading, ...body);
         onlineBox.replaceChildren();
-        if (SV_.isHangul(query)) {
+        if (mode === "meaning" && SV_.isHangul(query)) {
           onlineBox.replaceChildren(SV_.button("온라인 영어 번역 찾기 (보조)", () => onlineSearch(query), "ghost"));
         }
       } catch (error) {
         SV_.fail(error);
       }
+    }
+
+    function searchEnglish() {
+      const query = englishInput.value.trim();
+      if (!query) {
+        showMessage("영어 단어를 입력하세요.");
+        return;
+      }
+      runSearch("english", query, "영어 단어");
+    }
+
+    function searchMeaning() {
+      const query = meaningInput.value.trim();
+      if (!query) {
+        showMessage("한글 뜻을 입력하세요.");
+        return;
+      }
+      runSearch("meaning", query, "한글 뜻");
     }
 
     async function onlineSearch(query) {
@@ -149,22 +162,77 @@
       }
     }
 
-    queryInput.addEventListener("keydown", (event) => {
+    englishInput.addEventListener("keydown", (event) => {
       if (event.key === "Enter") {
         event.preventDefault();
-        search();
+        searchEnglish();
+      }
+    });
+    meaningInput.addEventListener("keydown", (event) => {
+      if (event.key === "Enter") {
+        event.preventDefault();
+        searchMeaning();
       }
     });
 
     SV_.render([
-      SV_.el("h2", { text: "유사 의미 검색" }),
+      SV_.el("h2", { text: "단어/유사어 검색" }),
       SV_.card([
-        SV_.el("div", { class: "row wrap" }, [queryInput, modeSelect, SV_.button("검색", search, "primary")]),
+        SV_.el("div", { class: "row wrap search-row" }, [
+          SV_.el("label", { text: "영어 단어" }), englishInput, SV_.button("영어로 검색", searchEnglish, "primary"),
+        ]),
+        SV_.el("div", { class: "row wrap search-row" }, [
+          SV_.el("label", { text: "한글 뜻" }), meaningInput, SV_.button("한글로 검색", searchMeaning, "primary"),
+        ]),
       ]),
       resultBox,
       onlineBox,
     ]);
-    queryInput.focus();
+    englishInput.focus();
+  };
+
+  // ----- 전체 단어 목록 -----
+
+  SV_.pages.wordlist = async function () {
+    SV_.render(SV_.el("p", { class: "muted", text: "단어 목록을 불러오는 중입니다…" }));
+    try {
+      const data = await SV_.api(`/api/word-list?${SV_.query()}`);
+      const customCount = data.words.filter((word) => word.custom).length;
+      const filterInput = SV_.el("input", { type: "text", id: "wordlist-filter", class: "wordlist-filter", placeholder: "영단어 또는 뜻 검색" });
+      const listBox = SV_.el("div", { class: "wordlist-results" });
+
+      function draw() {
+        const query = filterInput.value.trim().toLowerCase();
+        const shown = query
+          ? data.words.filter((word) => word.word.toLowerCase().includes(query)
+            || word.meanings.some((meaning) => meaning.toLowerCase().includes(query)))
+          : data.words;
+        const items = shown.map((word) => SV_.el("li", {}, [
+          SV_.el("strong", { text: word.word }),
+          SV_.el("span", { class: "muted", text: `  ${word.pos_label} · ${word.meanings.join(", ")}` }),
+          word.custom ? SV_.el("span", { class: "tag", text: "추가" }) : null,
+          word.favorite ? SV_.el("span", { class: "tag", text: "★" }) : null,
+        ].filter(Boolean)));
+        listBox.replaceChildren(
+          SV_.el("p", { class: "muted", text: `${shown.length}개 표시 (전체 ${data.words.length}개)` }),
+          SV_.el("ul", { class: "word-list" }, items),
+        );
+      }
+
+      filterInput.addEventListener("input", draw);
+      SV_.render([
+        SV_.el("h2", { text: "전체 단어 목록" }),
+        SV_.card([
+          SV_.el("p", { class: "muted", text: `기본 단어 ${data.words.length - customCount}개 + 내가 추가한 단어 ${customCount}개` }),
+          SV_.el("div", { class: "row wrap" }, [filterInput]),
+        ]),
+        listBox,
+      ]);
+      draw();
+      filterInput.focus();
+    } catch (error) {
+      SV_.render(SV_.el("p", { class: "error", text: error.message }));
+    }
   };
 
   function renderEntry(entry) {
@@ -310,7 +378,7 @@
     const themeSelect = SV_.el("select", { id: "opt-theme" },
       meta.themes.map((item) => SV_.el("option", { value: item, text: item })));
     themeSelect.value = settings.theme;
-    const fontInput = SV_.el("input", { type: "range", id: "opt-font", min: "9", max: "16", value: String(settings.font_size) });
+    const fontInput = SV_.el("input", { type: "range", id: "opt-font", min: "9", max: "25", value: String(settings.font_size) });
     const fontLabel = SV_.el("span", { text: `${settings.font_size}px` });
     fontInput.addEventListener("input", () => { fontLabel.textContent = `${fontInput.value}px`; });
     const memorizeSelect = SV_.el("select", { id: "opt-memo-dir" }, [

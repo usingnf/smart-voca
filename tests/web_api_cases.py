@@ -385,6 +385,101 @@ class WebApiCaseTests(unittest.TestCase):
             response = client.put("/api/me/exam-prefs", json={**valid, **change})
             self.assertEqual(response.status_code, 400, change)
 
+    # ----- 낱말 퍼즐 -----
+
+    def test_word_list_shows_all_account_words_sorted_with_custom_flag(self):
+        response = self.client.post("/api/words", json={"username": self.user, "word": "zebraxyz", "pos": "noun", "meanings": ["얼룩말"]})
+        self.assertEqual(response.status_code, 200)
+        response = self.client.get("/api/word-list", params=self.params())
+        self.assertEqual(response.status_code, 200)
+        words = response.json()["words"]
+        self.assertGreater(len(words), 100)
+        keys = [item["word"].lower() for item in words]
+        self.assertEqual(keys, sorted(keys))
+        custom = [item for item in words if item["word"] == "zebraxyz"]
+        self.assertEqual(len(custom), 1)
+        self.assertTrue(custom[0]["custom"])
+        self.assertEqual(custom[0]["meanings"], ["얼룩말"])
+        self.assertFalse(next(item for item in words if item["word"] != "zebraxyz")["custom"])
+
+    def test_crossword_meta_reports_word_count_range(self):
+        meta = self.client.get("/api/meta").json()
+        self.assertEqual(meta["crossword_count"], {"min": 5, "max": 12, "default": 5})
+
+    def test_crossword_start_hides_letters(self):
+        response = self.client.post("/api/crossword/start", json=self.params(count=5))
+        self.assertEqual(response.status_code, 200)
+        body = response.json()
+        self.assertEqual(set(body.keys()), {"puzzle_id", "rows", "cols", "cells", "words"})
+        self.assertEqual(len(body["words"]), 5)
+        for cell in body["cells"]:
+            self.assertEqual(set(cell.keys()), {"r", "c", "number"})
+        for word in body["words"]:
+            self.assertEqual(set(word.keys()), {"number", "direction", "row", "col", "length", "clue"})
+            self.assertTrue(word["clue"])
+
+    def test_crossword_start_rejects_count_outside_range(self):
+        self.assertEqual(self.client.post("/api/crossword/start", json=self.params(count=4)).status_code, 400)
+        self.assertEqual(self.client.post("/api/crossword/start", json=self.params(count=13)).status_code, 400)
+
+    def _fixed_puzzle(self):
+        # cat(가로, 1번)과 tea(세로, 2번)가 (0,2)의 t를 공유한다.
+        return {
+            "rows": 3, "cols": 3,
+            "letters": {(0, 0): "c", (0, 1): "a", (0, 2): "t", (1, 2): "e", (2, 2): "a"},
+            "numbers": {(0, 0): 1, (0, 2): 2},
+            "words": [
+                {"number": 1, "direction": "가로", "row": 0, "col": 0, "length": 3, "word": "cat", "clue": "고양이"},
+                {"number": 2, "direction": "세로", "row": 0, "col": 2, "length": 3, "word": "tea", "clue": "차"},
+            ],
+        }
+
+    def test_crossword_reveal_scores_letters_and_words(self):
+        with mock.patch("app.build_crossword", return_value=self._fixed_puzzle()):
+            puzzle_id = self.client.post("/api/crossword/start", json=self.params(count=5)).json()["puzzle_id"]
+        letters = [
+            {"r": 0, "c": 0, "letter": "c"},
+            {"r": 0, "c": 1, "letter": "a"},
+            {"r": 0, "c": 2, "letter": "t"},
+            {"r": 1, "c": 2, "letter": ""},
+            {"r": 2, "c": 2, "letter": "A"},
+        ]
+        response = self.client.post(f"/api/crossword/{puzzle_id}/reveal", json={"letters": letters})
+        self.assertEqual(response.status_code, 200)
+        body = response.json()
+        self.assertEqual((body["score"], body["total"], body["solved"]), (4, 5, 1))
+        words = {item["word"]: item["is_correct"] for item in body["words"]}
+        self.assertEqual(words, {"cat": True, "tea": False})
+        self.assertEqual(self.client.post(f"/api/crossword/{puzzle_id}/reveal", json={"letters": []}).status_code, 404)
+
+    def test_crossword_reveal_rejects_cells_outside_puzzle(self):
+        with mock.patch("app.build_crossword", return_value=self._fixed_puzzle()):
+            puzzle_id = self.client.post("/api/crossword/start", json=self.params(count=5)).json()["puzzle_id"]
+        response = self.client.post(
+            f"/api/crossword/{puzzle_id}/reveal", json={"letters": [{"r": 9, "c": 9, "letter": "x"}]},
+        )
+        self.assertEqual(response.status_code, 400)
+
+    def test_crossword_reveal_rejects_non_letter_input(self):
+        with mock.patch("app.build_crossword", return_value=self._fixed_puzzle()):
+            puzzle_id = self.client.post("/api/crossword/start", json=self.params(count=5)).json()["puzzle_id"]
+        response = self.client.post(
+            f"/api/crossword/{puzzle_id}/reveal", json={"letters": [{"r": 0, "c": 0, "letter": "1"}]},
+        )
+        self.assertEqual(response.status_code, 400)
+
+    def test_crossword_cannot_be_graded_as_a_normal_quiz(self):
+        puzzle_id = self.client.post("/api/crossword/start", json=self.params(count=5)).json()["puzzle_id"]
+        response = self.client.post(f"/api/quiz/{puzzle_id}/grade", json={"answers": [""] * 5})
+        self.assertEqual(response.status_code, 400)
+
+    def test_crossword_reveal_is_refused_for_other_account(self):
+        puzzle_id = self.client.post("/api/crossword/start", json=self.params(count=5)).json()["puzzle_id"]
+        other = f"t{uuid.uuid4().hex[:10]}"
+        self.client.cookies.clear()
+        self.assertEqual(self.register(other, self.password).status_code, 200)
+        self.assertEqual(self.client.post(f"/api/crossword/{puzzle_id}/reveal", json={"letters": []}).status_code, 403)
+
     def test_reset_keeps_custom_words(self):
         self.client.post("/api/words", json={
             "username": self.user, "word": "lantern", "pos": "noun", "meanings": ["등불"],

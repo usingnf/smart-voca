@@ -56,7 +56,9 @@ from auth import (  # noqa: E402
 from vocab import (  # noqa: E402
     POS_LABELS, WORD_PATTERN, Vocabulary, filter_by_pos, search_by_english, search_by_meaning,
 )
-from quiz_registry import MODE_ASSIGNMENT, MODE_TEST, MODE_WRONG, QuizRegistry  # noqa: E402
+from quiz_registry import MODE_ASSIGNMENT, MODE_CROSSWORD, MODE_TEST, MODE_WRONG, QuizRegistry  # noqa: E402
+from crossword import build_crossword, grade_crossword, puzzle_candidates  # noqa: E402
+from config import CROSSWORD_DEFAULT, CROSSWORD_MAX, CROSSWORD_MIN  # noqa: E402
 from word_import import parse_word_csv  # noqa: E402
 
 QUIZ_KINDS = [KIND_SHORT, KIND_CHOICE, KIND_OX]
@@ -123,6 +125,21 @@ class UserRef(BaseModel):
 class MemorizeOpen(BaseModel):
     username: str
     word: str
+
+
+class CrosswordStart(BaseModel):
+    username: str
+    count: int = CROSSWORD_DEFAULT
+
+
+class CrosswordCell(BaseModel):
+    r: int
+    c: int
+    letter: str = ""
+
+
+class CrosswordReveal(BaseModel):
+    letters: List[CrosswordCell] = Field(default_factory=list)
 
 
 class TestQuizStart(BaseModel):
@@ -320,6 +337,7 @@ def create_app():
             "directions": QUIZ_DIRECTIONS,
             "themes": THEME_CHOICES,
             "exam_count": {"min": EXAM_QUESTION_MIN, "max": EXAM_QUESTION_MAX, "step": EXAM_QUESTION_STEP},
+            "crossword_count": {"min": CROSSWORD_MIN, "max": CROSSWORD_MAX, "default": CROSSWORD_DEFAULT},
             "period_options": PERIOD_OPTIONS,
             "pass_rate": PASS_RATE,
             "daily_size": DAILY_ASSIGNMENT_SIZE,
@@ -460,6 +478,13 @@ def create_app():
         else:
             raise HTTPException(400, "검색 방식은 english 또는 meaning입니다.")
         return [entry_json(session, entry) for entry in found]
+
+    @app.get("/api/word-list")
+    def word_list(username: str):
+        # 계정이 쓰는 전체 단어 (기본 단어 + 사용자가 추가한 단어), 영단어 순
+        session = open_session(vocabulary, username)
+        entries = sorted(session.pool.values(), key=lambda entry: entry.word.lower())
+        return {"words": [entry_json(session, entry) for entry in entries]}
 
     @app.get("/api/words/{word}")
     def get_word(word: str, username: str):
@@ -606,6 +631,8 @@ def create_app():
         record = quizzes.get(quiz_id)
         if record is None:
             raise HTTPException(404, "진행 중인 시험을 찾을 수 없습니다. 시험을 다시 시작하세요.")
+        if record.mode == MODE_CROSSWORD:
+            raise HTTPException(400, "낱말 퍼즐은 정답 보기 주소로 채점합니다.")
         if len(body.answers) != len(record.questions):
             raise HTTPException(400, f"답은 {len(record.questions)}개여야 합니다.")
         session = open_session(vocabulary, record.username)
@@ -646,6 +673,62 @@ def create_app():
             session.abandon_assignment(session.today_assignment())
         quizzes.remove(quiz_id)
         return {"ok": True}
+
+    # ----- 낱말 퍼즐 -----
+
+    @app.post("/api/crossword/start")
+    def start_crossword(body: CrosswordStart):
+        session = open_session(vocabulary, body.username)
+        if not (CROSSWORD_MIN <= body.count <= CROSSWORD_MAX):
+            raise HTTPException(400, f"낱말 개수는 {CROSSWORD_MIN}~{CROSSWORD_MAX} 사이로 고르세요.")
+        try:
+            puzzle = build_crossword(puzzle_candidates(session.pool), body.count, session.rng)
+        except ValueError as error:
+            raise HTTPException(400, str(error))
+        # 글자(정답)는 정답 보기 전까지 서버 메모리에만 둔다. 화면에는 칸 위치와 뜻만 보낸다.
+        puzzle_id = quizzes.add(session.username_key, MODE_CROSSWORD, [puzzle])
+        return {
+            "puzzle_id": puzzle_id,
+            "rows": puzzle["rows"],
+            "cols": puzzle["cols"],
+            "cells": [
+                {"r": row, "c": col, "number": puzzle["numbers"].get((row, col))}
+                for row, col in sorted(puzzle["letters"])
+            ],
+            "words": [
+                {
+                    "number": item["number"],
+                    "direction": item["direction"],
+                    "row": item["row"],
+                    "col": item["col"],
+                    "length": item["length"],
+                    "clue": item["clue"],
+                }
+                for item in puzzle["words"]
+            ],
+        }
+
+    @app.post("/api/crossword/{puzzle_id}/reveal")
+    def reveal_crossword(puzzle_id: str, body: CrosswordReveal):
+        record = quizzes.get(puzzle_id)
+        if record is None or record.mode != MODE_CROSSWORD:
+            raise HTTPException(404, "진행 중인 낱말 퍼즐을 찾을 수 없습니다. 다시 시작하세요.")
+        if record.username != CURRENT_USER.get():
+            raise HTTPException(403, "로그인한 계정의 낱말 퍼즐만 채점할 수 있습니다.")
+        puzzle = record.questions[0]
+        typed = {}
+        for entry in body.letters:
+            cell = (entry.r, entry.c)
+            if cell not in puzzle["letters"]:
+                raise HTTPException(400, "퍼즐에 없는 칸입니다.")
+            letter = entry.letter.strip().lower()
+            if letter and not (len(letter) == 1 and "a" <= letter <= "z"):
+                raise HTTPException(400, "칸에는 알파벳 한 글자만 입력할 수 있습니다.")
+            if letter:
+                typed[cell] = letter
+        result = grade_crossword(puzzle, typed)
+        quizzes.remove(puzzle_id)
+        return result
 
     # ----- 과제 -----
 

@@ -15,6 +15,8 @@
   --menu-bg: #111827;
   --menu-text: #e5e7eb;
   --menu-active: #2563eb;
+  --menu-section: #93c5fd;
+  --menu-stripe: rgba(255, 255, 255, 0.04);
   --base-font: 16px;
   color-scheme: light;
 }
@@ -33,6 +35,8 @@
   --menu-bg: #020617;
   --menu-text: #cbd5e1;
   --menu-active: #3b82f6;
+  --menu-section: #93c5fd;
+  --menu-stripe: rgba(255, 255, 255, 0.04);
   color-scheme: dark;
 }
 
@@ -70,11 +74,13 @@ p { margin: 6px 0; }
   background: var(--menu-bg); color: var(--menu-text); padding: 12px 0;
 }
 .menu-section {
-  padding: 14px 20px 4px; font-size: 0.85em; color: #94a3b8; letter-spacing: 0.05em;
+  padding: 16px 20px 6px; font-size: 0.88em; font-weight: 700; color: var(--menu-section); letter-spacing: 0.04em;
 }
 .menu-item {
   display: block; padding: 10px 20px; color: inherit; text-decoration: none; border-left: 4px solid transparent;
 }
+/* 줄무늬: 항목 링크 중 짝수 번째 줄을 살짝 밝게 (제목 div는 세지 않는다) */
+.menu-item:nth-of-type(even) { background: var(--menu-stripe); }
 .menu-item:hover { background: rgba(255, 255, 255, 0.06); }
 .menu-item.active { background: rgba(255, 255, 255, 0.08); border-left-color: var(--menu-active); font-weight: 700; }
 
@@ -159,6 +165,28 @@ input[type="range"] { width: 200px; }
 .choice:hover { border-color: var(--accent); }
 .choice.selected { border-color: var(--accent); background: var(--soft); font-weight: 700; }
 .ox-choice { text-align: center; font-size: 1.2em; }
+/* ----- 낱말 퍼즐 (가로·세로 교차) ----- */
+.search-row label { font-weight: 700; min-width: 5.5em; }
+.search-row input { flex: 1 1 240px; min-width: 0; }
+.search-row + .search-row { margin-top: 14px; }
+input.wordlist-filter { flex: 1 1 320px; min-width: 0; max-width: 520px; }
+.crossword-area { margin-top: 16px; }
+.cw-layout { display: flex; gap: 24px; align-items: flex-start; flex-wrap: wrap; }
+.cw-grid { display: grid; gap: 2px; flex: 0 0 auto; }
+.cw-blank { width: 2.2em; height: 2.2em; }
+.cw-cell { position: relative; width: 2.2em; height: 2.2em; border: 1px solid var(--line); border-radius: 4px; background: var(--panel); }
+.cw-cell.cw-active { background: var(--soft); border-color: var(--accent); }
+.cw-num { position: absolute; top: 2px; left: 4px; font-size: 0.7em; font-weight: 700; color: var(--text); line-height: 1; pointer-events: none; }
+input.cw-input { width: 100%; height: 100%; min-width: 0; min-height: 0; padding: 0; border: none; background: transparent; text-align: center; text-transform: uppercase; font-size: 1.15em; font-weight: 800; }
+.cw-answer { display: flex; align-items: center; justify-content: center; width: 100%; height: 100%; font-size: 1.15em; font-weight: 800; }
+.cw-answer.correct { color: var(--accent); }
+.cw-answer.wrong { color: var(--bad); }
+.cw-clue-panel { flex: 1 1 260px; min-width: 0; }
+.cw-clue-panel h3 { margin-top: 12px; }
+.cw-clues { list-style: none; padding-left: 0; margin: 0; }
+.cw-clues li { margin-bottom: 6px; }
+.cw-clues .clue-correct { color: var(--accent); font-weight: 700; }
+.cw-clues .clue-wrong { color: var(--bad); font-weight: 700; }
 
 .verdict { font-size: 1.1em; }
 .result-list { list-style: none; padding: 0; }
@@ -215,6 +243,7 @@ input[type="range"] { width: 200px; }
   .menu { display: flex; flex-wrap: wrap; padding: 6px; }
   .menu-section { display: none; }
   .menu-item { padding: 8px 10px; border-left: none; border-bottom: 3px solid transparent; }
+  .menu-item:nth-of-type(even) { background: none; }
   .menu-item.active { border-bottom-color: var(--menu-active); }
   .view { padding: 14px; }
   .card { padding: 14px; }
