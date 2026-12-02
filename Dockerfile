@@ -28,7 +28,7 @@ RUN groupadd --system --gid 10001 app \
     && chown 10001:10001 /data
 
 # ALLOWED_HOSTS=*: 앞단 프록시가 보내는 Host 이름(학교 주소, 점검 환경의 front 등)을 모두 받는다.
-# 앱에는 로그인이 없으므로 접근 제한은 앞단(학교 서버)에서 한다.
+# 앱에는 계정별 로그인(세션 쿠키)이 있다. 서버 공개 범위 제한은 앞단(학교 서버)에서 한다.
 ENV SMARTVOCA_DATA_DIR=/data \
     VOCA_PATH=/app/data/voca.csv \
     DB_PATH=/data/voca.db \
