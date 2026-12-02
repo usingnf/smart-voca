@@ -63,7 +63,8 @@ QUIZ_KINDS = [KIND_SHORT, KIND_CHOICE, KIND_OX]
 QUIZ_DIRECTIONS = [DIRECTION_EN_TO_KO, DIRECTION_KO_TO_EN, DIRECTION_MIXED]
 SEARCH_LIMIT = 20
 MSG_OFFLINE_OFF = "온라인 검색이 꺼져 있습니다. 옵션에서 켤 수 있습니다."
-MSG_NO_KEY_WEB = f"온라인 검색 인증키가 없어 건너뜁니다. 서버 환경 변수 {KRDICT_KEY_ENV}를 설정하세요."
+MSG_NO_KEY_WEB = f"온라인 검색 인증키가 없어 건너뜁니다. 옵션 화면에서 입력하거나 서버 환경 변수 {KRDICT_KEY_ENV}를 설정하세요."
+MAX_KRDICT_KEY_LENGTH = 200
 
 
 def load_allowed_hosts():
@@ -145,6 +146,10 @@ class AssignmentQuizStart(BaseModel):
 
 class GradeInput(BaseModel):
     answers: List[str]
+
+
+class OnlineKeyUpdate(BaseModel):
+    api_key: str = ""
 
 
 class SettingsUpdate(BaseModel):
@@ -242,6 +247,21 @@ def create_app():
     vocabulary = Vocabulary.load(VOCA_PATH)
     quizzes = QuizRegistry()
     secret = load_secret_key()
+    # 옵션 화면에서 입력한 온라인 검색 인증키. 이 서버 프로세스 메모리에만 두고 파일·DB에는 쓰지 않는다 (재시작하면 지워진다).
+    typed_krdict_key = {"value": ""}
+
+    def current_krdict_key():
+        # 환경 변수에 키가 있으면 그 값을 먼저 쓴다. 없으면 화면에서 입력한 값을 쓴다.
+        return load_krdict_api_key() or typed_krdict_key["value"]
+
+    def krdict_key_status():
+        if load_krdict_api_key():
+            source = "env"
+        elif typed_krdict_key["value"]:
+            source = "input"
+        else:
+            source = "none"
+        return {"krdict_api_key_set": source != "none", "krdict_api_key_source": source}
 
     async def require_login(request: Request):
         """/api/ 요청마다 세션 쿠키를 확인한다. 통과하면 로그인 계정을 CURRENT_USER에 넣는다."""
@@ -485,7 +505,7 @@ def create_app():
         query = q.strip()
         if not query:
             return {"enabled": True, "results": [], "message": ""}
-        api_key = load_krdict_api_key()
+        api_key = current_krdict_key()
         if not api_key:
             return {"enabled": True, "results": [], "message": MSG_NO_KEY_WEB}
         try:
@@ -715,7 +735,7 @@ def create_app():
         settings = load_settings()
         data = asdict(settings)
         data.pop("krdict_api_key", None)  # 데스크톱 설정 항목이라 웹 응답에는 넣지 않는다
-        data["krdict_api_key_set"] = bool(load_krdict_api_key())
+        data.update(krdict_key_status())
         return data
 
     @app.put("/api/settings")
@@ -725,6 +745,15 @@ def create_app():
         settings = replace(current, **updates).sanitized() if updates else current
         save_settings(settings)
         return {"ok": True}
+
+    @app.put("/api/online-key")
+    def set_online_key(body: OnlineKeyUpdate):
+        # 빈 값을 보내면 화면에서 입력한 키를 지운다. 환경 변수 키는 바뀌지 않는다.
+        key = body.api_key.strip()
+        if len(key) > MAX_KRDICT_KEY_LENGTH:
+            raise HTTPException(400, "인증키가 너무 깁니다. 입력한 값을 확인하세요.")
+        typed_krdict_key["value"] = key
+        return krdict_key_status()
 
     app.mount("/static", StaticFiles(directory=WEB_DIR / "static"), name="static")
     return app

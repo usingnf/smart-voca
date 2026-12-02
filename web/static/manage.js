@@ -321,6 +321,34 @@
     const onlineCheck = SV_.el("input", { type: "checkbox", id: "opt-online", checked: settings.online_lookup_enabled || null });
     const message = SV_.el("p", { class: "notice", "aria-live": "polite" });
 
+    // 온라인 검색 인증키: 화면에서 입력하면 서버 메모리에만 있고, 환경 변수 키가 있으면 그 값을 먼저 쓴다
+    const keyInput = SV_.el("input", { type: "password", id: "opt-krdict", autocomplete: "off", placeholder: "국립국어원 인증키" });
+    const keyStatus = SV_.el("p", { class: "muted", text: keyStatusText(settings) });
+    const keyMessage = SV_.el("p", { class: "notice", "aria-live": "polite" });
+
+    function keyStatusText(info) {
+      if (info.krdict_api_key_source === "env") {
+        return "온라인 검색 인증키: 서버 환경 변수 KRDICT_API_KEY로 설정되어 있어 그 값을 씁니다. 화면에서 입력한 키는 쓰지 않습니다.";
+      }
+      if (info.krdict_api_key_source === "input") {
+        return "온라인 검색 인증키: 화면에서 입력한 키를 쓰는 중입니다. 서버를 다시 시작하면 지워지며, 파일이나 DB에는 저장되지 않습니다.";
+      }
+      return "온라인 검색 인증키가 없습니다. 아래에 입력하거나 서버 환경 변수 KRDICT_API_KEY를 설정하세요.";
+    }
+
+    async function saveKey(value) {
+      try {
+        const info = await SV_.api("/api/online-key", { method: "PUT", body: { api_key: value } });
+        keyInput.value = "";
+        keyStatus.textContent = keyStatusText(info);
+        keyMessage.className = "notice ok";
+        keyMessage.textContent = value ? "인증키를 적용했습니다." : "입력한 인증키를 지웠습니다.";
+      } catch (error) {
+        keyMessage.className = "notice error";
+        keyMessage.textContent = error.message;
+      }
+    }
+
     async function save() {
       const body = {
         theme: themeSelect.value,
@@ -346,12 +374,13 @@
         SV_.el("div", { class: "form-row" }, [SV_.el("label", { text: "글꼴 크기" }), SV_.el("div", { class: "row" }, [fontInput, fontLabel])]),
         SV_.el("div", { class: "form-row" }, [SV_.el("label", { text: "암기 방향" }), memorizeSelect]),
         SV_.el("div", { class: "form-row" }, [SV_.el("label", { text: "온라인 검색" }), SV_.el("label", { class: "check" }, [onlineCheck, " 한글 검색 때 영어 번역 보조 검색 사용"])]),
-        SV_.el("p", {
-          class: "muted",
-          text: settings.krdict_api_key_set
-            ? "온라인 검색 인증키: 서버 환경 변수 KRDICT_API_KEY로 설정되어 있습니다. 화면에서는 바꿀 수 없습니다."
-            : "온라인 검색 인증키가 없습니다. 서버를 실행할 때 환경 변수 KRDICT_API_KEY를 설정하세요.",
-        }),
+        SV_.el("div", { class: "form-row" }, [SV_.el("label", { text: "온라인 검색 인증키" }), SV_.el("div", { class: "row" }, [
+          keyInput,
+          SV_.button("인증키 적용", () => saveKey(keyInput.value.trim()), "ghost"),
+          SV_.button("입력한 키 지우기", () => saveKey(""), "ghost"),
+        ])]),
+        keyStatus,
+        keyMessage,
         message,
         SV_.el("div", { class: "row end" }, [SV_.button("저장", save, "primary")]),
       ]),

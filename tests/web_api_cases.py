@@ -295,6 +295,57 @@ class WebApiCaseTests(unittest.TestCase):
         self.assertEqual(data["results"], [])
         self.assertIn("KRDICT_API_KEY", data["message"])
 
+    def fresh_client(self):
+        # 입력한 인증키는 앱 인스턴스 메모리에 있다. 키 테스트끼리 섞이지 않도록 앱을 새로 만들어 쓴다.
+        client = TestClient(create_app())
+        name = f"k{uuid.uuid4().hex[:10]}"
+        client.cookies.clear()
+        self.assertEqual(client.post("/api/auth/register", json={"username": name, "password": "password-1"}).status_code, 200)
+        return client, name
+
+    def test_typed_key_is_used_when_env_is_empty(self):
+        client, name = self.fresh_client()
+        client.put("/api/settings", json={"online_lookup_enabled": True})
+        with mock.patch.dict(os.environ, {"KRDICT_API_KEY": ""}):
+            self.assertEqual(client.get("/api/settings").json()["krdict_api_key_source"], "none")
+            put = client.put("/api/online-key", json={"api_key": "  TYPED-KEY  "})
+            self.assertEqual(put.json()["krdict_api_key_source"], "input")
+            settings = client.get("/api/settings").json()
+            self.assertTrue(settings["krdict_api_key_set"])
+            self.assertNotIn("TYPED-KEY", str(settings))
+            with mock.patch("app.search_english_translations", return_value=[]) as fake_search:
+                data = client.get("/api/online-search", params={"username": name, "q": "사과"}).json()
+        fake_search.assert_called_once_with("사과", "TYPED-KEY")
+        self.assertEqual(data["message"], "")
+
+    def test_env_key_wins_over_typed_key(self):
+        client, name = self.fresh_client()
+        client.put("/api/settings", json={"online_lookup_enabled": True})
+        with mock.patch.dict(os.environ, {"KRDICT_API_KEY": "ENV-KEY"}):
+            client.put("/api/online-key", json={"api_key": "TYPED-KEY"})
+            self.assertEqual(client.get("/api/settings").json()["krdict_api_key_source"], "env")
+            with mock.patch("app.search_english_translations", return_value=[]) as fake_search:
+                client.get("/api/online-search", params={"username": name, "q": "사과"})
+        fake_search.assert_called_once_with("사과", "ENV-KEY")
+
+    def test_typed_key_can_be_cleared_and_is_lost_on_restart(self):
+        client, _ = self.fresh_client()
+        with mock.patch.dict(os.environ, {"KRDICT_API_KEY": ""}):
+            client.put("/api/online-key", json={"api_key": "TYPED-KEY"})
+            cleared = client.put("/api/online-key", json={"api_key": ""})
+            self.assertEqual(cleared.json()["krdict_api_key_source"], "none")
+            client.put("/api/online-key", json={"api_key": "TYPED-KEY"})
+            # 서버를 새로 만드는 것은 재시작과 같다. 입력한 키는 파일이나 DB에 없으므로 사라진다.
+            restarted = TestClient(create_app())
+            self.assertEqual(restarted.get("/api/settings").json()["krdict_api_key_source"], "none")
+
+    def test_typed_key_requires_login_and_has_length_limit(self):
+        anonymous = TestClient(create_app())
+        anonymous.cookies.clear()
+        self.assertEqual(anonymous.put("/api/online-key", json={"api_key": "KEY"}).status_code, 401)
+        client, _ = self.fresh_client()
+        self.assertEqual(client.put("/api/online-key", json={"api_key": "K" * 201}).status_code, 400)
+
     def test_reset_keeps_custom_words(self):
         self.client.post("/api/words", json={
             "username": self.user, "word": "lantern", "pos": "noun", "meanings": ["등불"],
